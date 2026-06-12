@@ -231,6 +231,15 @@ export default function App() {
       o.lokacija?.toLowerCase().includes(q)
     );
   }
+  // Tab "OSTALO" — oglasi koji ne spominju nijedno od poznatih naselja
+  if (aktivnoNaselje === "OSTALO") {
+    const poznata = (NASELJA[filters.lokacija] || []).map(n => n.toLowerCase());
+    prikazani = prikazani.filter(o => {
+      const text = `${o.naslov || ""} ${o.lokacija || ""}`.toLowerCase();
+      return !poznata.some(n => text.includes(n));
+    });
+  }
+
   if (sortBy === "cijena_asc")  prikazani.sort((a, b) => (a.cijena_num || 9e9) - (b.cijena_num || 9e9));
   if (sortBy === "cijena_desc") prikazani.sort((a, b) => (b.cijena_num || 0)   - (a.cijena_num || 0));
 
@@ -264,7 +273,7 @@ export default function App() {
       setSearchText("");
     } else {
       setAktivnoNaselje(naselje);
-      setSearchText(naselje);
+      setSearchText(naselje === "OSTALO" ? "" : naselje);
     }
   };
 
@@ -375,6 +384,13 @@ export default function App() {
                 {n}
               </button>
             ))}
+            <button
+              key="OSTALO"
+              onClick={() => toggleNaselje("OSTALO")}
+              style={{ ...styles.naseljeTab, ...(aktivnoNaselje === "OSTALO" ? styles.naseljeTabActive : {}) }}
+            >
+              Ostalo
+            </button>
           </div>
         )}
 
