@@ -107,6 +107,7 @@ def scrape_realitica(tip="plac", stranice=2):
                     "lokacija": lokacija,
                     "link": link,
                     "slika": slika,
+                    "vrijeme": None,
                 })
             time.sleep(0.8)
         except Exception as e:
@@ -149,6 +150,9 @@ def scrape_estitor(tip="plac", stranice=2):
                 img_el = card.select_one("img")
                 slika = img_el["src"] if img_el else ""
 
+                vrijeme_el = card.select_one("div.time span")
+                vrijeme = vrijeme_el.get_text(strip=True) if vrijeme_el else None
+
                 if naslov == "—" and not cijena:
                     continue
 
@@ -162,6 +166,7 @@ def scrape_estitor(tip="plac", stranice=2):
                     "lokacija": lokacija,
                     "link": link,
                     "slika": slika,
+                    "vrijeme": vrijeme,
                 })
             time.sleep(0.8)
         except Exception as e:
@@ -208,6 +213,9 @@ def scrape_oglasi_rs(tip="plac", stranice=2):
                 img_el = o.select_one("a.fpogl-list-image img")
                 slika = img_el["src"] if img_el else ""
 
+                vrijeme_el = o.find("time")
+                vrijeme = vrijeme_el.get_text(strip=True) if vrijeme_el else None
+
                 if naslov == "—" and not cijena:
                     continue
 
@@ -221,6 +229,7 @@ def scrape_oglasi_rs(tip="plac", stranice=2):
                     "lokacija": lokacija,
                     "link": link,
                     "slika": slika,
+                    "vrijeme": vrijeme,
                 })
             time.sleep(0.8)
         except Exception as e:
@@ -264,6 +273,9 @@ def scrape_pazar3(tip="plac", stranice=2):
                 if img_el:
                     slika = img_el.get("data-src") or img_el.get("src") or ""
 
+                vrijeme_el = o.select_one("div.title.span-col-title > span.pull-right")
+                vrijeme = vrijeme_el.get_text(strip=True) if vrijeme_el else None
+
                 if naslov == "—" and not cijena:
                     continue
 
@@ -277,6 +289,7 @@ def scrape_pazar3(tip="plac", stranice=2):
                     "lokacija": lokacija,
                     "link": link,
                     "slika": slika,
+                    "vrijeme": vrijeme,
                 })
             time.sleep(0.8)
         except Exception as e:
@@ -332,6 +345,7 @@ def scrape_freshestate(tip="plac", stranice=2):
                     "lokacija": lokacija,
                     "link": link,
                     "slika": slika,
+                    "vrijeme": None,
                 })
             time.sleep(0.8)
         except Exception as e:
@@ -387,6 +401,7 @@ def scrape_patuljak(tip="plac", stranice=2):
                     "lokacija": lokacija,
                     "link": link,
                     "slika": slika,
+                    "vrijeme": None,
                 })
             time.sleep(0.8)
         except Exception as e:
@@ -430,6 +445,9 @@ def scrape_oglasi_me(tip="plac", stranice=2):
                 img_el = card.select_one("div.oglas-item-slika img")
                 slika = img_el.get("src", "") if img_el else ""
 
+                vrijeme_el = card.select_one("div.oglasi-vreme")
+                vrijeme = vrijeme_el.get_text(strip=True) if vrijeme_el else None
+
                 if naslov == "—" and not cijena:
                     continue
 
@@ -443,6 +461,7 @@ def scrape_oglasi_me(tip="plac", stranice=2):
                     "lokacija": lokacija,
                     "link": link,
                     "slika": slika,
+                    "vrijeme": vrijeme,
                 })
             time.sleep(0.8)
         except Exception as e:

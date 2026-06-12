@@ -37,7 +37,7 @@ const NASELJA = {
   "Herceg Novi": ["Igalo", "Topla", "Savina", "Meljine", "Đenovići", "Kumbor", "Luštica", "Bijela"],
   "Cetinje":     ["Bajice", "Dobrska Župa", "Njeguši"],
   "Nikšić":      ["Trebjesa", "Grahovo"],
-  "Danilovgrad": ["Spuž", "Martinići", "Grlić", "Novo Selo", "Daljam", "Velje Polje"],
+  "Danilovgrad": ["Spuž", "Martinići", "Grlić", "Novo Selo", "Daljam", "Velje Polje", "Kosić", "Ćurilac"],
   "Ulcinj":      ["Ada Bojana", "Valdanos", "Štoj", "Zoganje"],
 };
 
@@ -104,6 +104,14 @@ function OglasKartica({ oglas, idx }) {
           <span style={styles.pinIcon}>📍</span>
           {oglas.lokacija}
           {oglas.kvadratura ? ` · ${oglas.kvadratura.toLocaleString("de-DE")} m²` : ""}
+        </p>
+      )}
+
+      {/* Vrijeme postavljanja */}
+      {oglas.vrijeme && (
+        <p style={styles.vrijeme}>
+          <span style={styles.pinIcon}>🕒</span>
+          {oglas.vrijeme}
         </p>
       )}
 
@@ -857,6 +865,15 @@ const styles = {
     margin: 0,
     fontSize: 12,
     color: "#64748B",
+    display: "flex",
+    alignItems: "center",
+    gap: 4,
+  },
+  vrijeme: {
+    margin: 0,
+    marginTop: 4,
+    fontSize: 11,
+    color: "#94A3B8",
     display: "flex",
     alignItems: "center",
     gap: 4,
