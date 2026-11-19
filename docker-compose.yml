@@ -1,28 +1,39 @@
-version: "3.9"
+name: swiss-tool-app
 
 services:
   backend:
     build: ./backend
-    container_name: nekretnine_backend
+    container_name: swiss-tool-app-api
     restart: unless-stopped
     ports:
-      - "5000:5000"
+      - "5847:5000"
+    volumes:
+      - ./backend:/app
     environment:
       - PYTHONUNBUFFERED=1
     networks:
-      - nekretnine_net
+      - swiss-tool-app-net
 
   frontend:
     build: ./frontend
-    container_name: nekretnine_frontend
+    container_name: swiss-tool-app
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "3847:3000"
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/public:/app/public
+    environment:
+      - HOST=0.0.0.0
+      - PORT=3000
+      - CHOKIDAR_USEPOLLING=true
+      - WATCHPACK_POLLING=true
+      - WDS_SOCKET_PORT=0
     depends_on:
       - backend
     networks:
-      - nekretnine_net
+      - swiss-tool-app-net
 
 networks:
-  nekretnine_net:
+  swiss-tool-app-net:
     driver: bridge

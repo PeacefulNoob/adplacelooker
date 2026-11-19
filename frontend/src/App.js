@@ -1,7 +1,6 @@
 import React, { useState, useCallback, useEffect } from "react";
 
 const PO_STRANICI = 24;
-
 const API = process.env.REACT_APP_API_URL || "";
 
 const SAJTOVI_BOJE = {
@@ -12,14 +11,30 @@ const SAJTOVI_BOJE = {
   "Freshestate": "#10B981",
   "Patuljak":    "#EF4444",
   "Oglasi.me":   "#0EA5E9",
+  "Avto.net":    "#DC2626",
+  "mobile.de":   "#F97316",
+  "TehnoPlus":   "#22C55E",
+  "Multicom":    "#3B82F6",
+  "Tehnomax":    "#EF4444",
+  "PC Gamer":    "#A855F7",
+  "Tehnoplanet": "#F59E0B",
 };
 
 const TIP_BOJE = {
   "Plac":  "#22C55E",
   "Kuća":  "#FB923C",
+  "Stan":  "#38BDF8",
 };
 
-// Opštine Crne Gore
+const CAR_TIP_BOJE = {
+  "VW Tiguan":          "#3B82F6",
+  "Škoda Kodiaq":       "#22C55E",
+  "Alfa Romeo Stelvio": "#EF4444",
+  "Seat Tarraco":       "#F59E0B",
+  "Volvo XC60":         "#6366F1",
+  "Toyota RAV4":        "#14B8A6",
+};
+
 const OPSTINE = [
   "Podgorica", "Budva", "Bar", "Kotor", "Tivat", "Herceg Novi", "Cetinje",
   "Nikšić", "Danilovgrad", "Kolašin", "Ulcinj", "Bijelo Polje", "Žabljak",
@@ -27,9 +42,8 @@ const OPSTINE = [
   "Plav", "Rožaje", "Tuzi", "Petnjica", "Gusinje",
 ];
 
-// Poznata naselja po opštinama (prikazana kao podtabovi)
 const NASELJA = {
-  "Podgorica":   ["Tološi", "Zabjelo", "Stari Aerodrom", "Konik", "Gorica", "Donja Gorica", "Mareza"],
+  "Podgorica":   ["Tološi", "Zabjelo", "Stari Aerodrom", "Konik", "Gorica", "Donja Gorica", "Mareza", "Veruša", "Brskut"],
   "Budva":       ["Bečići", "Rafailovići", "Pržno", "Sveti Stefan", "Petrovac", "Buljarica", "Reževići"],
   "Bar":         ["Šušanj", "Tomba", "Zaljevo", "Mišići", "Veliki Pijesak", "Bartula"],
   "Kotor":       ["Dobrota", "Muo", "Prčanj", "Risan", "Perast", "Škaljari"],
@@ -38,11 +52,21 @@ const NASELJA = {
   "Cetinje":     ["Bajice", "Dobrska Župa", "Njeguši"],
   "Nikšić":      ["Trebjesa", "Grahovo"],
   "Danilovgrad": ["Spuž", "Martinići", "Grlić", "Novo Selo", "Daljam", "Velje Polje", "Kosić", "Ćurilac"],
+  "Kolašin":     ["Mateševo", "Lipovo", "Smailagića Polje", "Morača", "Lijeva Rijeka", "Bare Kraljske", "Dragovića Polje", "Bakovići", "Trebaljevo", "Mioska", "Ravni", "Crkvine"],
+  "Mojkovac":    ["Brskovo", "Štitarica", "Podbišće", "Prošćenje"],
   "Ulcinj":      ["Ada Bojana", "Valdanos", "Štoj", "Zoganje"],
 };
 
-// ─── Scanner animacija ─────────────────────────
-function Scanner() {
+const DEFAULT_CAR_MODELS = [
+  { id: "tiguan", name: "VW Tiguan" },
+  { id: "kodiaq", name: "Škoda Kodiaq" },
+  { id: "stelvio", name: "Alfa Romeo Stelvio" },
+  { id: "tarraco", name: "Seat Tarraco" },
+  { id: "xc60", name: "Volvo XC60" },
+  { id: "rav4", name: "Toyota RAV4" },
+];
+
+function Scanner({ text = "Pretražujem oglase..." }) {
   return (
     <div style={styles.scannerWrap}>
       <div style={styles.scannerGrid}>
@@ -55,19 +79,26 @@ function Scanner() {
         ))}
       </div>
       <div style={styles.scannerLine} />
-      <p style={styles.scannerText}>Pretražujem oglase...</p>
+      <p style={styles.scannerText}>{text}</p>
     </div>
   );
 }
 
-// ─── Oglas kartica ─────────────────────────────
-function OglasKartica({ oglas, idx }) {
+function formatCijena(txt) {
+  if (!txt) return "—";
+  const cleaned = txt.replace(/\s+/g, " ").trim();
+  if (!cleaned.includes("€") && !cleaned.toLowerCase().includes("eur")) {
+    return cleaned + " €";
+  }
+  return cleaned;
+}
+
+function OglasKartica({ oglas, idx, tipColors }) {
   const sajt_boja = SAJTOVI_BOJE[oglas.sajt] || "#6B7280";
-  const tip_boja  = TIP_BOJE[oglas.tip]  || "#6B7280";
+  const tip_boja = (tipColors || TIP_BOJE)[oglas.tip] || "#6B7280";
 
   return (
     <div style={{ ...styles.kartica, animationDelay: `${idx * 0.04}s` }} className="kartica-anim">
-      {/* Slika */}
       {oglas.slika && (
         <img
           src={oglas.slika}
@@ -78,7 +109,6 @@ function OglasKartica({ oglas, idx }) {
         />
       )}
 
-      {/* Header */}
       <div style={styles.karticaHeader}>
         <span style={{ ...styles.badge, background: sajt_boja + "22", color: sajt_boja, border: `1px solid ${sajt_boja}44` }}>
           {oglas.sajt}
@@ -86,28 +116,33 @@ function OglasKartica({ oglas, idx }) {
         <span style={{ ...styles.badge, background: tip_boja + "22", color: tip_boja, border: `1px solid ${tip_boja}44` }}>
           {oglas.tip}
         </span>
+        {oglas.export && (
+          <span style={{ ...styles.badge, background: "#F59E0B22", color: "#F59E0B", border: "1px solid #F59E0B44" }}>
+            Export
+          </span>
+        )}
       </div>
 
-      {/* Cijena — signature element */}
       <div style={styles.cijena}>
         {oglas.cijena
           ? <span style={styles.cijenaText}>{formatCijena(oglas.cijena)}</span>
           : <span style={styles.cijenaNA}>Cijena na upit</span>}
       </div>
 
-      {/* Naslov */}
       <p style={styles.naslov}>{oglas.naslov}</p>
 
-      {/* Lokacija */}
-      {oglas.lokacija && (
+      {(oglas.lokacija || oglas.godiste || oglas.km) && (
         <p style={styles.lokacija}>
           <span style={styles.pinIcon}>📍</span>
-          {oglas.lokacija}
-          {oglas.kvadratura ? ` · ${oglas.kvadratura.toLocaleString("de-DE")} m²` : ""}
+          {[
+            oglas.lokacija,
+            oglas.godiste ? String(oglas.godiste) : null,
+            oglas.km ? `${oglas.km.toLocaleString("de-DE")} km` : null,
+            oglas.kvadratura ? `${oglas.kvadratura.toLocaleString("de-DE")} m²` : null,
+          ].filter(Boolean).join(" · ")}
         </p>
       )}
 
-      {/* Vrijeme postavljanja */}
       {oglas.vrijeme && (
         <p style={styles.vrijeme}>
           <span style={styles.pinIcon}>🕒</span>
@@ -115,7 +150,6 @@ function OglasKartica({ oglas, idx }) {
         </p>
       )}
 
-      {/* Link */}
       {oglas.link && (
         <a href={oglas.link} target="_blank" rel="noopener noreferrer" style={styles.link}>
           Pogledaj oglas →
@@ -125,28 +159,18 @@ function OglasKartica({ oglas, idx }) {
   );
 }
 
-function formatCijena(txt) {
-  if (!txt) return "—";
-  const cleaned = txt.replace(/\s+/g, " ").trim();
-  // Ako nema € oznake, dodaj
-  if (!cleaned.includes("€") && !cleaned.toLowerCase().includes("eur")) {
-    return cleaned + " €";
-  }
-  return cleaned;
-}
-
-// ─── Statistike bar ────────────────────────────
-function StatBar({ oglasi }) {
+function StatBar({ oglasi, tipColors }) {
   const bySajt = {};
-  const byTip  = {};
+  const byTip = {};
   oglasi.forEach(o => {
     bySajt[o.sajt] = (bySajt[o.sajt] || 0) + 1;
-    byTip[o.tip]   = (byTip[o.tip]   || 0) + 1;
+    byTip[o.tip] = (byTip[o.tip] || 0) + 1;
   });
 
   const cijene = oglasi.map(o => o.cijena_num).filter(Boolean);
   const avg = cijene.length ? Math.round(cijene.reduce((a, b) => a + b, 0) / cijene.length) : null;
   const min = cijene.length ? Math.min(...cijene) : null;
+  const colors = tipColors || TIP_BOJE;
 
   return (
     <div style={styles.statBar}>
@@ -162,7 +186,7 @@ function StatBar({ oglasi }) {
       ))}
       {Object.entries(byTip).map(([tip, n]) => (
         <div key={tip} style={styles.statItem}>
-          <span style={{ ...styles.statNum, color: TIP_BOJE[tip] || "#fff" }}>{n}</span>
+          <span style={{ ...styles.statNum, color: colors[tip] || "#fff" }}>{n}</span>
           <span style={styles.statLabel}>{tip}</span>
         </div>
       ))}
@@ -186,25 +210,116 @@ function StatBar({ oglasi }) {
   );
 }
 
-// ─── MAIN APP ──────────────────────────────────
-export default function App() {
-  const [filters, setFilters] = useState({
-    tip:            "sve",
-    max_cijena:     "120000",
-    min_kvadratura: "",
-    max_kvadratura: "",
-    lokacija:       "",
-    stranice:       "2",
-  });
-  const [oglasi,  setOglasi]  = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error,   setError]   = useState(null);
-  const [searched, setSearched] = useState(false);
+function ResultsToolbar({ searchText, setSearchText, searching, sortBy, setSortBy, count }) {
+  return (
+    <div style={styles.toolbar}>
+      <div style={styles.searchWrap}>
+        <input
+          type="text"
+          value={searchText}
+          onChange={e => setSearchText(e.target.value)}
+          placeholder="Pretraži rezultate..."
+          style={{ ...styles.input, width: 220 }}
+        />
+        {searching && <span style={styles.searchSpinner} />}
+      </div>
+      <select value={sortBy} onChange={e => setSortBy(e.target.value)} style={styles.select} aria-label="Sortiranje oglasa">
+        <option value="default">Bez sortiranja</option>
+        <option value="cijena_asc">Cijena: jeftinije</option>
+        <option value="cijena_desc">Cijena: skuplje</option>
+        <option value="vrijeme_desc">Objava: najnovije</option>
+        <option value="vrijeme_asc">Objava: najstarije</option>
+      </select>
+      <span style={styles.countLabel}>{count} oglasa</span>
+    </div>
+  );
+}
+
+function Pagination({ page, setPage, ukupnoStranica }) {
+  if (ukupnoStranica <= 1) return null;
+  return (
+    <div style={styles.pagination}>
+      <button
+        onClick={() => setPage(p => Math.max(1, p - 1))}
+        disabled={page === 1}
+        style={{ ...styles.pageBtn, ...(page === 1 ? styles.pageBtnDisabled : {}) }}
+      >
+        ← Prethodna
+      </button>
+      <span style={styles.pageInfo}>Stranica {page} / {ukupnoStranica}</span>
+      <button
+        onClick={() => setPage(p => Math.min(ukupnoStranica, p + 1))}
+        disabled={page === ukupnoStranica}
+        style={{ ...styles.pageBtn, ...(page === ukupnoStranica ? styles.pageBtnDisabled : {}) }}
+      >
+        Sljedeća →
+      </button>
+    </div>
+  );
+}
+
+function useSortedPaged(oglasi, { requirePrice = true } = {}) {
   const [sortBy, setSortBy] = useState("default");
   const [searchText, setSearchText] = useState("");
   const [page, setPage] = useState(1);
-  const [aktivnoNaselje, setAktivnoNaselje] = useState(null);
   const [searching, setSearching] = useState(false);
+
+  let prikazani = requirePrice ? oglasi.filter(o => o.cijena_num != null) : [...oglasi];
+  if (searchText) {
+    const q = searchText.toLowerCase();
+    prikazani = prikazani.filter(o =>
+      o.naslov?.toLowerCase().includes(q) ||
+      o.lokacija?.toLowerCase().includes(q) ||
+      o.tip?.toLowerCase().includes(q)
+    );
+  }
+
+  if (sortBy === "cijena_asc") prikazani.sort((a, b) => (a.cijena_num || 9e9) - (b.cijena_num || 9e9));
+  if (sortBy === "cijena_desc") prikazani.sort((a, b) => (b.cijena_num || 0) - (a.cijena_num || 0));
+  if (sortBy === "vrijeme_desc" || sortBy === "vrijeme_asc") {
+    prikazani.sort((a, b) => {
+      const av = Number.isFinite(a.vrijeme_ts) ? a.vrijeme_ts : null;
+      const bv = Number.isFinite(b.vrijeme_ts) ? b.vrijeme_ts : null;
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      return sortBy === "vrijeme_desc" ? bv - av : av - bv;
+    });
+  }
+
+  const ukupnoStranica = Math.max(1, Math.ceil(prikazani.length / PO_STRANICI));
+  const trenutnaStranica = Math.min(page, ukupnoStranica);
+  const stranicaItems = prikazani.slice((trenutnaStranica - 1) * PO_STRANICI, trenutnaStranica * PO_STRANICI);
+
+  useEffect(() => { setPage(1); }, [oglasi, searchText, sortBy]);
+  useEffect(() => {
+    if (!searchText) { setSearching(false); return; }
+    setSearching(true);
+    const t = setTimeout(() => setSearching(false), 300);
+    return () => clearTimeout(t);
+  }, [searchText]);
+
+  return {
+    prikazani, stranicaItems, ukupnoStranica, trenutnaStranica,
+    sortBy, setSortBy, searchText, setSearchText, searching, setPage,
+  };
+}
+
+function NekretninePanel() {
+  const [filters, setFilters] = useState({
+    tip: "sve",
+    min_cijena: "",
+    max_cijena: "120000",
+    min_kvadratura: "",
+    max_kvadratura: "",
+    lokacija: "",
+    stranice: "2",
+  });
+  const [oglasi, setOglasi] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [searched, setSearched] = useState(false);
+  const [aktivnoNaselje, setAktivnoNaselje] = useState(null);
 
   const handleSearch = useCallback(async () => {
     setLoading(true);
@@ -212,16 +327,26 @@ export default function App() {
     setSearched(true);
 
     const params = new URLSearchParams();
-    if (filters.tip)            params.append("tip",            filters.tip);
-    if (filters.max_cijena)     params.append("max_cijena",     filters.max_cijena);
+    if (filters.tip) params.append("tip", filters.tip);
+    if (filters.min_cijena) params.append("min_cijena", filters.min_cijena);
+    if (filters.max_cijena) params.append("max_cijena", filters.max_cijena);
     if (filters.min_kvadratura) params.append("min_kvadratura", filters.min_kvadratura);
     if (filters.max_kvadratura) params.append("max_kvadratura", filters.max_kvadratura);
-    if (filters.lokacija)       params.append("lokacija",       filters.lokacija);
-    if (filters.stranice)       params.append("stranice",       filters.stranice);
+    if (filters.lokacija) params.append("lokacija", filters.lokacija);
+    if (filters.stranice) params.append("stranice", filters.stranice);
 
     try {
-      const res  = await fetch(`${API}/api/scrape?${params}`);
-      const data = await res.json();
+      const res = await fetch(`${API}/api/scrape?${params}`);
+      const text = await res.text();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error(
+          "Pretraga je predugačka ili je server pao. Smanji broj stranica ili odaberi jedan tip (npr. samo Stanovi)."
+        );
+      }
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setOglasi(data.oglasi || []);
     } catch (e) {
       setError("Greška pri dohvatanju podataka: " + e.message);
@@ -230,85 +355,44 @@ export default function App() {
     }
   }, [filters]);
 
-  // Sort & search — sakrij oglase bez cijene ("na upit")
-  let prikazani = oglasi.filter(o => o.cijena_num != null);
-  if (searchText) {
-    const q = searchText.toLowerCase();
-    prikazani = prikazani.filter(o =>
-      o.naslov?.toLowerCase().includes(q) ||
-      o.lokacija?.toLowerCase().includes(q)
-    );
-  }
-  // Tab "OSTALO" — oglasi koji ne spominju nijedno od poznatih naselja
+  const list = useSortedPaged(oglasi);
+  let { prikazani } = list;
+
   if (aktivnoNaselje === "OSTALO") {
     const poznata = (NASELJA[filters.lokacija] || []).map(n => n.toLowerCase());
     prikazani = prikazani.filter(o => {
       const text = `${o.naslov || ""} ${o.lokacija || ""}`.toLowerCase();
       return !poznata.some(n => text.includes(n));
     });
+  } else if (list.searchText && aktivnoNaselje && aktivnoNaselje !== "OSTALO") {
+    // already filtered via searchText set by toggle
   }
 
-  if (sortBy === "cijena_asc")  prikazani.sort((a, b) => (a.cijena_num || 9e9) - (b.cijena_num || 9e9));
-  if (sortBy === "cijena_desc") prikazani.sort((a, b) => (b.cijena_num || 0)   - (a.cijena_num || 0));
-
-  // Paginacija
   const ukupnoStranica = Math.max(1, Math.ceil(prikazani.length / PO_STRANICI));
-  const trenutnaStranica = Math.min(page, ukupnoStranica);
+  const trenutnaStranica = Math.min(list.trenutnaStranica, ukupnoStranica);
   const stranicaItems = prikazani.slice((trenutnaStranica - 1) * PO_STRANICI, trenutnaStranica * PO_STRANICI);
 
-  useEffect(() => {
-    setPage(1);
-  }, [oglasi, searchText, sortBy]);
-
-  // Mali loader dok se primjenjuje pretraga po unesenom tekstu
-  useEffect(() => {
-    if (!searchText) { setSearching(false); return; }
-    setSearching(true);
-    const t = setTimeout(() => setSearching(false), 300);
-    return () => clearTimeout(t);
-  }, [searchText]);
-
-  // Reset podtabova naselja kad se promijeni opština
-  useEffect(() => {
-    setAktivnoNaselje(null);
-  }, [filters.lokacija]);
+  useEffect(() => { setAktivnoNaselje(null); }, [filters.lokacija]);
 
   const naselja = NASELJA[filters.lokacija] || [];
-
   const toggleNaselje = (naselje) => {
     if (aktivnoNaselje === naselje) {
       setAktivnoNaselje(null);
-      setSearchText("");
+      list.setSearchText("");
     } else {
       setAktivnoNaselje(naselje);
-      setSearchText(naselje === "OSTALO" ? "" : naselje);
+      list.setSearchText(naselje === "OSTALO" ? "" : naselje);
     }
   };
 
   return (
-    <div style={styles.app}>
-      {/* ── HEADER ── */}
-      <header style={styles.header}>
-        <div style={styles.headerInner}>
-          <div>
-            <h1 style={styles.h1}>
-              <span style={styles.h1Accent}>CG</span> Nekretnine
-            </h1>
-            <p style={styles.subtitle}>Placevi i kuće · Realitica · Estitor · Oglasi.rs · Pazar3 · Freshestate · Patuljak · Oglasi.me</p>
-          </div>
-          <div style={styles.headerDot} />
-        </div>
-      </header>
-
-      {/* ── FILTER PANEL ── */}
+    <>
       <div style={styles.filterPanel}>
         <div style={styles.filterGrid}>
-
-          {/* Tip */}
           <div style={styles.filterGroup}>
             <label style={styles.label}>Tip</label>
             <div style={styles.btnGroup}>
-              {[["sve","Sve"],["plac","Placevi"],["kuca","Kuće"]].map(([v, l]) => (
+              {[["sve", "Sve"], ["plac", "Placevi"], ["kuca", "Kuće"], ["stan", "Stanovi"]].map(([v, l]) => (
                 <button key={v} onClick={() => setFilters(f => ({ ...f, tip: v }))}
                   style={{ ...styles.toggleBtn, ...(filters.tip === v ? styles.toggleBtnActive : {}) }}>
                   {l}
@@ -317,59 +401,259 @@ export default function App() {
             </div>
           </div>
 
-          {/* Maks cijena */}
           <div style={styles.filterGroup}>
-            <label style={styles.label}>Maks. cijena (€)</label>
-            <input
-              type="number"
-              value={filters.max_cijena}
-              onChange={e => setFilters(f => ({ ...f, max_cijena: e.target.value }))}
-              placeholder="npr. 120000"
-              style={styles.input}
-            />
-          </div>
-
-          {/* Kvadratura placa */}
-          <div style={styles.filterGroup}>
-            <label style={styles.label}>Kvadratura placa (m²)</label>
+            <label style={styles.label}>Cijena (€)</label>
             <div style={styles.btnGroup}>
-              <input
-                type="number"
-                value={filters.min_kvadratura}
-                onChange={e => setFilters(f => ({ ...f, min_kvadratura: e.target.value }))}
-                placeholder="Min"
-                style={{ ...styles.input, width: "50%" }}
-              />
-              <input
-                type="number"
-                value={filters.max_kvadratura}
-                onChange={e => setFilters(f => ({ ...f, max_kvadratura: e.target.value }))}
-                placeholder="Max"
-                style={{ ...styles.input, width: "50%" }}
-              />
+              <input type="number" value={filters.min_cijena}
+                onChange={e => setFilters(f => ({ ...f, min_cijena: e.target.value }))}
+                placeholder="Min" style={{ ...styles.input, width: "50%" }} />
+              <input type="number" value={filters.max_cijena}
+                onChange={e => setFilters(f => ({ ...f, max_cijena: e.target.value }))}
+                placeholder="Max" style={{ ...styles.input, width: "50%" }} />
             </div>
           </div>
 
-          {/* Lokacija */}
+          <div style={styles.filterGroup}>
+            <label style={styles.label}>Kvadratura (m²)</label>
+            <div style={styles.btnGroup}>
+              <input type="number" value={filters.min_kvadratura}
+                onChange={e => setFilters(f => ({ ...f, min_kvadratura: e.target.value }))}
+                placeholder="Min" style={{ ...styles.input, width: "50%" }} />
+              <input type="number" value={filters.max_kvadratura}
+                onChange={e => setFilters(f => ({ ...f, max_kvadratura: e.target.value }))}
+                placeholder="Max" style={{ ...styles.input, width: "50%" }} />
+            </div>
+          </div>
+
           <div style={styles.filterGroup}>
             <label style={styles.label}>Lokacija (opština)</label>
-            <select
-              value={filters.lokacija}
+            <select value={filters.lokacija}
               onChange={e => setFilters(f => ({ ...f, lokacija: e.target.value }))}
-              style={styles.select}
-            >
+              style={styles.select}>
               <option value="">Sve opštine</option>
               {OPSTINE.map(o => <option key={o} value={o}>{o}</option>)}
             </select>
           </div>
 
-          {/* Stranice */}
           <div style={styles.filterGroup}>
-            <label style={styles.label} title="Broj stranica rezultata koje se preuzimaju sa svakog sajta. Jedna stranica je ~20-25 oglasa po sajtu — više stranica znači više rezultata, ali sporiju pretragu.">
+            <label style={styles.label} title="Broj stranica rezultata koje se preuzimaju sa svakog sajta.">
               Stranice po sajtu ⓘ
             </label>
             <div style={styles.btnGroup}>
-              {["1","2","3","5"].map(v => (
+              {["1", "2", "3", "5"].map(v => (
+                <button key={v} onClick={() => setFilters(f => ({ ...f, stranice: v }))}
+                  style={{ ...styles.toggleBtn, ...(filters.stranice === v ? styles.toggleBtnActive : {}) }}>
+                  {v}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {naselja.length > 0 && (
+          <div style={styles.naseljaTabs}>
+            {naselja.map(n => (
+              <button key={n} onClick={() => toggleNaselje(n)}
+                style={{ ...styles.naseljeTab, ...(aktivnoNaselje === n ? styles.naseljeTabActive : {}) }}>
+                {n}
+              </button>
+            ))}
+            <button onClick={() => toggleNaselje("OSTALO")}
+              style={{ ...styles.naseljeTab, ...(aktivnoNaselje === "OSTALO" ? styles.naseljeTabActive : {}) }}>
+              Ostalo
+            </button>
+          </div>
+        )}
+
+        <button onClick={handleSearch} disabled={loading}
+          style={{ ...styles.searchBtn, ...(loading ? styles.searchBtnDisabled : {}) }}>
+          {loading ? "Pretražujem..." : "🔍 Pretraži nekretnine"}
+        </button>
+      </div>
+
+      <div style={styles.main}>
+        {loading && <Scanner />}
+        {error && <div style={styles.error}>{error}</div>}
+        {!loading && searched && prikazani.length === 0 && !error && (
+          <div style={styles.empty}>Nema rezultata za zadane filtere.</div>
+        )}
+        {!loading && prikazani.length > 0 && (
+          <>
+            <StatBar oglasi={prikazani} />
+            <ResultsToolbar
+              searchText={list.searchText} setSearchText={list.setSearchText}
+              searching={list.searching} sortBy={list.sortBy} setSortBy={list.setSortBy}
+              count={prikazani.length}
+            />
+            <div style={styles.grid}>
+              {stranicaItems.map((oglas, i) => (
+                <OglasKartica key={oglas.link || i} oglas={oglas} idx={i} />
+              ))}
+            </div>
+            <Pagination page={trenutnaStranica} setPage={list.setPage} ukupnoStranica={ukupnoStranica} />
+          </>
+        )}
+        {!searched && !loading && (
+          <div style={styles.welcome}>
+            <div style={styles.welcomeIcon}>🏡</div>
+            <p style={styles.welcomeText}>Postavi filtere i klikni <strong>Pretraži</strong></p>
+            <p style={styles.welcomeSub}>Prodaja · Realitica · Estitor · Oglasi.rs · Pazar3 · Freshestate · Patuljak · Oglasi.me</p>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function VozilaPanel() {
+  const [models] = useState(DEFAULT_CAR_MODELS);
+  const [selected, setSelected] = useState(() => DEFAULT_CAR_MODELS.map(m => m.id));
+  const [filters, setFilters] = useState({
+    min_cijena: "12000",
+    max_cijena: "19000",
+    min_godiste: "2017",
+    max_km: "150000",
+    stranice: "2",
+    sources: "avto,mobile",
+    cockpit: false,
+    camera: false,
+    sensors: false,
+  });
+  const [oglasi, setOglasi] = useState([]);
+  const [searchLinks, setSearchLinks] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [searched, setSearched] = useState(false);
+
+  const list = useSortedPaged(oglasi, { requirePrice: false });
+
+  const toggleModel = (id) => {
+    setSelected(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+  };
+
+  const toggleEq = (key) => {
+    setFilters(f => ({ ...f, [key]: !f[key] }));
+  };
+
+  const handleSearch = useCallback(async () => {
+    if (!selected.length) {
+      setError("Odaberi barem jedan model.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    setSearched(true);
+
+    const params = new URLSearchParams();
+    params.append("models", selected.join(","));
+    params.append("min_cijena", filters.min_cijena);
+    params.append("max_cijena", filters.max_cijena);
+    params.append("min_godiste", filters.min_godiste);
+    if (filters.max_km) params.append("max_km", filters.max_km);
+    params.append("stranice", filters.stranice);
+    params.append("sources", filters.sources);
+    if (filters.cockpit) params.append("cockpit", "1");
+    if (filters.camera) params.append("camera", "1");
+    if (filters.sensors) params.append("sensors", "1");
+
+    try {
+      const res = await fetch(`${API}/api/cars?${params}`);
+      const text = await res.text();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error("Pretraga je predugačka ili je server pao.");
+      }
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setOglasi(data.oglasi || []);
+      setSearchLinks(data.search_links || []);
+    } catch (e) {
+      setError("Greška pri dohvatanju vozila: " + e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [selected, filters]);
+
+  return (
+    <>
+      <div style={styles.filterPanel}>
+        <div style={styles.filterGrid}>
+          <div style={{ ...styles.filterGroup, flex: "1 1 100%" }}>
+            <label style={styles.label}>Modeli</label>
+            <div style={{ ...styles.btnGroup, flexWrap: "wrap" }}>
+              {models.map(m => (
+                <button key={m.id} onClick={() => toggleModel(m.id)}
+                  style={{ ...styles.toggleBtn, ...(selected.includes(m.id) ? styles.toggleBtnActive : {}) }}>
+                  {m.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div style={styles.filterGroup}>
+            <label style={styles.label}>Cijena export (€)</label>
+            <div style={styles.btnGroup}>
+              <input type="number" value={filters.min_cijena}
+                onChange={e => setFilters(f => ({ ...f, min_cijena: e.target.value }))}
+                style={{ ...styles.input, width: 90 }} />
+              <input type="number" value={filters.max_cijena}
+                onChange={e => setFilters(f => ({ ...f, max_cijena: e.target.value }))}
+                style={{ ...styles.input, width: 90 }} />
+            </div>
+          </div>
+
+          <div style={styles.filterGroup}>
+            <label style={styles.label}>Godište od</label>
+            <input type="number" value={filters.min_godiste}
+              onChange={e => setFilters(f => ({ ...f, min_godiste: e.target.value }))}
+              style={{ ...styles.input, width: 90 }} />
+          </div>
+
+          <div style={styles.filterGroup}>
+            <label style={styles.label}>Max km</label>
+            <input type="number" value={filters.max_km}
+              onChange={e => setFilters(f => ({ ...f, max_km: e.target.value }))}
+              placeholder="npr. 150000"
+              style={{ ...styles.input, width: 110 }} />
+          </div>
+
+          <div style={styles.filterGroup}>
+            <label style={styles.label}>Oprema</label>
+            <div style={{ ...styles.btnGroup, flexWrap: "wrap" }}>
+              {[
+                ["cockpit", "Digital cockpit"],
+                ["camera", "Zadnja kamera"],
+                ["sensors", "Senzori"],
+              ].map(([k, l]) => (
+                <button key={k} onClick={() => toggleEq(k)}
+                  style={{ ...styles.toggleBtn, ...(filters[k] ? styles.toggleBtnActive : {}) }}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div style={styles.filterGroup}>
+            <label style={styles.label}>Izvori</label>
+            <div style={styles.btnGroup}>
+              {[
+                ["avto,mobile", "Oba"],
+                ["avto", "Avto.net"],
+                ["mobile", "mobile.de"],
+              ].map(([v, l]) => (
+                <button key={v} onClick={() => setFilters(f => ({ ...f, sources: v }))}
+                  style={{ ...styles.toggleBtn, ...(filters.sources === v ? styles.toggleBtnActive : {}) }}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div style={styles.filterGroup}>
+            <label style={styles.label}>Stranice (avto.net)</label>
+            <div style={styles.btnGroup}>
+              {["1", "2", "3"].map(v => (
                 <button key={v} onClick={() => setFilters(f => ({ ...f, stranice: v }))}
                   style={{ ...styles.toggleBtn, ...(filters.stranice === v ? styles.toggleBtnActive : {}) }}>
                   {v}
@@ -378,110 +662,258 @@ export default function App() {
             </div>
           </div>
 
+          <div style={styles.filterGroup}>
+            <label style={styles.label}>Uvjet</label>
+            <span style={{ ...styles.badge, background: "#F59E0B22", color: "#F59E0B", border: "1px solid #F59E0B44", alignSelf: "center", padding: "6px 10px" }}>
+              Samo export
+            </span>
+          </div>
         </div>
 
-        {/* Podtabovi naselja za odabranu opštinu */}
-        {naselja.length > 0 && (
-          <div style={styles.naseljaTabs}>
-            {naselja.map(n => (
-              <button
-                key={n}
-                onClick={() => toggleNaselje(n)}
-                style={{ ...styles.naseljeTab, ...(aktivnoNaselje === n ? styles.naseljeTabActive : {}) }}
-              >
-                {n}
-              </button>
-            ))}
-            <button
-              key="OSTALO"
-              onClick={() => toggleNaselje("OSTALO")}
-              style={{ ...styles.naseljeTab, ...(aktivnoNaselje === "OSTALO" ? styles.naseljeTabActive : {}) }}
-            >
-              Ostalo
-            </button>
-          </div>
-        )}
-
-        <button onClick={handleSearch} disabled={loading} style={{ ...styles.searchBtn, ...(loading ? styles.searchBtnDisabled : {}) }}>
-          {loading ? "Pretražujem..." : "🔍 Pretraži"}
+        <button onClick={handleSearch} disabled={loading}
+          style={{ ...styles.searchBtn, ...(loading ? styles.searchBtnDisabled : {}) }}>
+          {loading ? "Pretražujem vozila..." : "🚗 Pretraži vozila"}
         </button>
       </div>
 
-      {/* ── REZULTATI ── */}
       <div style={styles.main}>
-
-        {loading && <Scanner />}
-
+        {loading && <Scanner text="Pretražujem avto.net / mobile.de..." />}
         {error && <div style={styles.error}>{error}</div>}
 
-        {!loading && searched && prikazani.length === 0 && !error && (
-          <div style={styles.empty}>Nema rezultata za zadane filtere.</div>
+        {!loading && searchLinks.length > 0 && (
+          <div style={styles.linkBar}>
+            <span style={styles.linkBarLabel}>Direktni linkovi:</span>
+            {searchLinks.map(l => (
+              <span key={l.id} style={styles.linkChip}>
+                <strong style={{ color: CAR_TIP_BOJE[l.name] || "#E2E8F0" }}>{l.name}</strong>
+                {" "}
+                <a href={l.avto} target="_blank" rel="noopener noreferrer" style={styles.miniLink}>avto.net</a>
+                {" · "}
+                <a href={l.mobile} target="_blank" rel="noopener noreferrer" style={styles.miniLink}>mobile.de</a>
+              </span>
+            ))}
+          </div>
         )}
 
-        {!loading && prikazani.length > 0 && (
+        {!loading && searched && list.prikazani.length === 0 && !error && (
+          <div style={styles.empty}>
+            Nema scrapanih rezultata. mobile.de često blokira botove — koristi direktne linkove iznad.
+          </div>
+        )}
+
+        {!loading && list.prikazani.length > 0 && (
           <>
-            <StatBar oglasi={prikazani} />
-
-            {/* Sort + pretraga */}
-            <div style={styles.toolbar}>
-              <div style={styles.searchWrap}>
-                <input
-                  type="text"
-                  value={searchText}
-                  onChange={e => setSearchText(e.target.value)}
-                  placeholder="Pretraži rezultate..."
-                  style={{ ...styles.input, width: 220 }}
-                />
-                {searching && <span style={styles.searchSpinner} />}
-              </div>
-              <select value={sortBy} onChange={e => setSortBy(e.target.value)} style={styles.select}>
-                <option value="default">Redoslijed: default</option>
-                <option value="cijena_asc">Cijena ↑</option>
-                <option value="cijena_desc">Cijena ↓</option>
-              </select>
-              <span style={styles.countLabel}>{prikazani.length} oglasa</span>
-            </div>
-
-            {/* Grid */}
+            <StatBar oglasi={list.prikazani} tipColors={CAR_TIP_BOJE} />
+            <ResultsToolbar
+              searchText={list.searchText} setSearchText={list.setSearchText}
+              searching={list.searching} sortBy={list.sortBy} setSortBy={list.setSortBy}
+              count={list.prikazani.length}
+            />
             <div style={styles.grid}>
-              {stranicaItems.map((oglas, i) => (
-                <OglasKartica key={oglas.link || i} oglas={oglas} idx={i} />
+              {list.stranicaItems.map((oglas, i) => (
+                <OglasKartica key={oglas.link || i} oglas={oglas} idx={i} tipColors={CAR_TIP_BOJE} />
               ))}
             </div>
-
-            {/* Paginacija */}
-            {ukupnoStranica > 1 && (
-              <div style={styles.pagination}>
-                <button
-                  onClick={() => setPage(p => Math.max(1, p - 1))}
-                  disabled={trenutnaStranica === 1}
-                  style={{ ...styles.pageBtn, ...(trenutnaStranica === 1 ? styles.pageBtnDisabled : {}) }}
-                >
-                  ← Prethodna
-                </button>
-                <span style={styles.pageInfo}>
-                  Stranica {trenutnaStranica} / {ukupnoStranica}
-                </span>
-                <button
-                  onClick={() => setPage(p => Math.min(ukupnoStranica, p + 1))}
-                  disabled={trenutnaStranica === ukupnoStranica}
-                  style={{ ...styles.pageBtn, ...(trenutnaStranica === ukupnoStranica ? styles.pageBtnDisabled : {}) }}
-                >
-                  Sljedeća →
-                </button>
-              </div>
-            )}
+            <Pagination page={list.trenutnaStranica} setPage={list.setPage} ukupnoStranica={list.ukupnoStranica} />
           </>
         )}
 
         {!searched && !loading && (
           <div style={styles.welcome}>
-            <div style={styles.welcomeIcon}>🏡</div>
-            <p style={styles.welcomeText}>Postavi filtere i klikni <strong>Pretraži</strong></p>
-            <p style={styles.welcomeSub}>Pretražuje Realitica · Estitor · Oglasi.rs · Pazar3.me</p>
+            <div style={styles.welcomeIcon}>🚗</div>
+            <p style={styles.welcomeText}>Export vozila · 2017+ · 12–19k €</p>
+            <p style={styles.welcomeSub}>Tiguan · Kodiaq · Stelvio · Tarraco · XC60 · RAV4 · avto.net · mobile.de</p>
           </div>
         )}
       </div>
+    </>
+  );
+}
+
+function TehnikaPanel() {
+  const [query, setQuery] = useState("mašinica za brijanje");
+  const [filters, setFilters] = useState({
+    min_cijena: "20",
+    max_cijena: "200",
+  });
+  const [oglasi, setOglasi] = useState([]);
+  const [searchLinks, setSearchLinks] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [searched, setSearched] = useState(false);
+
+  const tipColors = {
+    "Top 1": "#22C55E",
+    "Top 2": "#3B82F6",
+    "Top 3": "#A855F7",
+    "Top 4": "#F59E0B",
+    "Top 5": "#EF4444",
+  };
+
+  const handleSearch = useCallback(async () => {
+    if (!query.trim()) {
+      setError("Unesi šta tražiš.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    setSearched(true);
+
+    const params = new URLSearchParams();
+    params.append("q", query.trim());
+    params.append("min_cijena", filters.min_cijena || "0");
+    params.append("max_cijena", filters.max_cijena || "999999");
+    params.append("top", "5");
+
+    try {
+      const res = await fetch(`${API}/api/tech?${params}`);
+      const text = await res.text();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error("Pretraga je predugačka ili je server pao.");
+      }
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setOglasi(data.oglasi || []);
+      setSearchLinks(data.search_links || []);
+    } catch (e) {
+      setError("Greška pri pretrazi tehnike: " + e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [query, filters]);
+
+  return (
+    <>
+      <div style={styles.filterPanel}>
+        <div style={styles.filterGrid}>
+          <div style={{ ...styles.filterGroup, flex: "1 1 280px" }}>
+            <label style={styles.label}>Šta tražiš</label>
+            <input
+              type="text"
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              onKeyDown={e => e.key === "Enter" && handleSearch()}
+              placeholder="npr. mašinica za brijanje"
+              style={{ ...styles.input, width: "100%", minWidth: 220 }}
+            />
+          </div>
+
+          <div style={styles.filterGroup}>
+            <label style={styles.label}>Cijena (€)</label>
+            <div style={styles.btnGroup}>
+              <input type="number" value={filters.min_cijena}
+                onChange={e => setFilters(f => ({ ...f, min_cijena: e.target.value }))}
+                style={{ ...styles.input, width: 90 }} />
+              <input type="number" value={filters.max_cijena}
+                onChange={e => setFilters(f => ({ ...f, max_cijena: e.target.value }))}
+                style={{ ...styles.input, width: 90 }} />
+            </div>
+          </div>
+
+          <div style={styles.filterGroup}>
+            <label style={styles.label}>Rezultat</label>
+            <span style={{ ...styles.badge, background: "#22C55E22", color: "#22C55E", border: "1px solid #22C55E44", alignSelf: "center", padding: "6px 10px" }}>
+              Top 5 lokalno
+            </span>
+          </div>
+        </div>
+
+        <button onClick={handleSearch} disabled={loading}
+          style={{ ...styles.searchBtn, ...(loading ? styles.searchBtnDisabled : {}) }}>
+          {loading ? "Tražim po shopovima..." : "🔌 Pretraži tehniku"}
+        </button>
+      </div>
+
+      <div style={styles.main}>
+        {loading && <Scanner text="TehnoPlus · Multicom · Tehnomax · PC Gamer · Tehnoplanet..." />}
+        {error && <div style={styles.error}>{error}</div>}
+
+        {!loading && searchLinks.length > 0 && (
+          <div style={styles.linkBar}>
+            {searchLinks.map(l => (
+              <a key={l.id} href={l.url} target="_blank" rel="noopener noreferrer"
+                style={{ ...styles.linkChip, color: "#38BDF8", textDecoration: "none" }}>
+                {l.name} ↗
+              </a>
+            ))}
+          </div>
+        )}
+
+        {!loading && searched && !error && (
+          <>
+            <StatBar oglasi={oglasi} tipColors={tipColors} />
+            <div style={styles.grid}>
+              {oglasi.map((o, i) => (
+                <OglasKartica key={o.link + i} oglas={o} idx={i} tipColors={tipColors} />
+              ))}
+            </div>
+            {oglasi.length === 0 && (
+              <div style={styles.welcome}>
+                <p style={styles.welcomeTitle}>Nema pogodaka u tom rasponu cijene</p>
+                <p style={styles.welcomeSub}>Probaj širi budget ili drugačiji upit. Shop linkovi iznad i dalje rade.</p>
+              </div>
+            )}
+          </>
+        )}
+
+        {!loading && !searched && (
+          <div style={styles.welcome}>
+            <p style={styles.welcomeTitle}>Tehnika CG</p>
+            <p style={styles.welcomeSub}>Unesi proizvod · filter cijene · top 5 sa lokalnih shopova</p>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+export default function App() {
+  const [mode, setMode] = useState("tehnika");
+
+  const subtitle =
+    mode === "nekretnine"
+      ? "Nekretnine CG · Prodaja placeva, kuća i stanova"
+      : mode === "vozila"
+        ? "Vozila · Export · avto.net · mobile.de"
+        : "Tehnika · Top 5 · lokalni shopovi CG";
+
+  return (
+    <div style={styles.app}>
+      <header style={styles.header}>
+        <div style={styles.headerInner}>
+          <div>
+            <h1 style={styles.h1}>
+              <span style={styles.h1Accent}>swiss</span>-tool-app
+            </h1>
+            <p style={styles.subtitle}>{subtitle}</p>
+          </div>
+          <div style={styles.navTabs}>
+            <button
+              onClick={() => setMode("nekretnine")}
+              style={{ ...styles.navTab, ...(mode === "nekretnine" ? styles.navTabActive : {}) }}
+            >
+              Nekretnine
+            </button>
+            <button
+              onClick={() => setMode("vozila")}
+              style={{ ...styles.navTab, ...(mode === "vozila" ? styles.navTabActive : {}) }}
+            >
+              Vozila
+            </button>
+            <button
+              onClick={() => setMode("tehnika")}
+              style={{ ...styles.navTab, ...(mode === "tehnika" ? styles.navTabActive : {}) }}
+            >
+              Tehnika
+            </button>
+            <div style={styles.headerDot} />
+          </div>
+        </div>
+      </header>
+
+      {mode === "nekretnine" ? <NekretninePanel /> : mode === "vozila" ? <VozilaPanel /> : <TehnikaPanel />}
 
       <style>{`
         * { box-sizing: border-box; }
@@ -511,7 +943,6 @@ export default function App() {
   );
 }
 
-// ─── STYLES ────────────────────────────────────
 const styles = {
   app: {
     minHeight: "100vh",
@@ -530,6 +961,8 @@ const styles = {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 16,
+    flexWrap: "wrap",
   },
   h1: {
     margin: 0,
@@ -548,11 +981,32 @@ const styles = {
     color: "#64748B",
     letterSpacing: "0.3px",
   },
+  navTabs: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+  },
+  navTab: {
+    background: "#1E2330",
+    border: "1px solid #2A3040",
+    color: "#94A3B8",
+    padding: "8px 16px",
+    borderRadius: 8,
+    fontSize: 13,
+    fontWeight: 600,
+    cursor: "pointer",
+  },
+  navTabActive: {
+    background: "#22C55E22",
+    border: "1px solid #22C55E66",
+    color: "#22C55E",
+  },
   headerDot: {
     width: 10, height: 10,
     borderRadius: "50%",
     background: "#22C55E",
     boxShadow: "0 0 12px #22C55E88",
+    marginLeft: 4,
   },
   filterPanel: {
     background: "#13161F",
@@ -598,7 +1052,6 @@ const styles = {
     border: "1px solid #22C55E66",
     color: "#22C55E",
   },
-  // Naselja podtabovi
   naseljaTabs: {
     maxWidth: 1200,
     margin: "0 auto 16px",
@@ -621,7 +1074,6 @@ const styles = {
     border: "1px solid #3B82F666",
     color: "#3B82F6",
   },
-  // Pretraga sa loaderom
   searchWrap: {
     position: "relative",
     display: "flex",
@@ -680,7 +1132,35 @@ const styles = {
     margin: "0 auto",
     padding: "24px 32px 48px",
   },
-  // Scanner
+  linkBar: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: 10,
+    alignItems: "center",
+    marginBottom: 20,
+    padding: "12px 16px",
+    background: "#13161F",
+    border: "1px solid #1E2330",
+    borderRadius: 10,
+  },
+  linkBarLabel: {
+    fontSize: 12,
+    color: "#64748B",
+    textTransform: "uppercase",
+    letterSpacing: "0.6px",
+    marginRight: 4,
+  },
+  linkChip: {
+    fontSize: 12,
+    color: "#94A3B8",
+    background: "#1E2330",
+    padding: "4px 10px",
+    borderRadius: 6,
+  },
+  miniLink: {
+    color: "#3B82F6",
+    textDecoration: "none",
+  },
   scannerWrap: {
     position: "relative",
     height: 220,
@@ -725,7 +1205,6 @@ const styles = {
     fontSize: 13,
     letterSpacing: "2px",
   },
-  // Stat bar
   statBar: {
     display: "flex",
     flexWrap: "wrap",
@@ -756,7 +1235,6 @@ const styles = {
     letterSpacing: "0.6px",
     marginTop: 2,
   },
-  // Toolbar
   toolbar: {
     display: "flex",
     alignItems: "center",
@@ -770,7 +1248,6 @@ const styles = {
     color: "#64748B",
     fontFamily: "'JetBrains Mono', monospace",
   },
-  // Paginacija
   pagination: {
     display: "flex",
     alignItems: "center",
@@ -797,13 +1274,11 @@ const styles = {
     color: "#94A3B8",
     fontFamily: "'JetBrains Mono', monospace",
   },
-  // Grid
   grid: {
     display: "grid",
     gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))",
     gap: 16,
   },
-  // Kartica
   kartica: {
     background: "#13161F",
     border: "1px solid #1E2330",

@@ -1,9 +1,17 @@
 from flask import Flask, jsonify, request
 from flask_cors import CORS
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta
 import requests
 from bs4 import BeautifulSoup
 import re
 import time
+
+from cars import (
+    VOZILA, scrape_cars,
+    DEFAULT_MIN_PRICE, DEFAULT_MAX_PRICE, DEFAULT_MIN_YEAR, DEFAULT_MAX_KM,
+)
+from tech import scrape_tech, TOP_N as TECH_TOP_N
 
 app = Flask(__name__)
 CORS(app)
@@ -24,6 +32,88 @@ def parse_cijena(tekst):
     tekst = re.sub(r"[.,]\d{2}(?=\D*$)", "", tekst)
     broj = re.sub(r"[^\d]", "", tekst)
     return int(broj) if broj else None
+
+
+MESECI = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "maj": 5, "jun": 6,
+    "jul": 7, "avg": 8, "sep": 9, "okt": 10, "nov": 11, "dec": 12,
+}
+
+
+def parse_vrijeme(tekst, now=None):
+    # Vrati unix vrijeme objave (sekunde) da se oglasi mogu porediti.
+    # Relativni tekst ("prije 3 h", "prije 2 dana") racuna unazad od sada.
+    # "12 okt 17:56" nema godinu: ako taj dan jos nije prosao ove godine, uzima se prosli godina.
+    if not tekst:
+        return None
+    now = now or datetime.now()
+    raw = str(tekst).strip()
+    t = raw.lower()
+    for a, b in (("č", "c"), ("ć", "c"), ("š", "s"), ("ž", "z"), ("đ", "dj")):
+        t = t.replace(a, b)
+
+    iso = raw.replace("Z", "+00:00")
+    if re.match(r"\d{4}-\d{2}-\d{2}", iso):
+        try:
+            return int(datetime.fromisoformat(iso).timestamp())
+        except ValueError:
+            pass
+
+    m = re.search(r"(\d{1,2})[./](\d{1,2})[./](\d{2,4})(?:\D+(\d{1,2}):(\d{2}))?", raw)
+    if m:
+        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if y < 100:
+            y += 2000
+        try:
+            return int(datetime(y, mo, d, int(m.group(4) or 0), int(m.group(5) or 0)).timestamp())
+        except ValueError:
+            pass
+
+    m = re.search(r"\b(danas|juce|jucer|yesterday|today)\b(?:\D+(\d{1,2}):(\d{2}))?", t)
+    if m:
+        hh = int(m.group(2)) if m.group(2) else now.hour
+        mm = int(m.group(3)) if m.group(3) else (0 if m.group(2) else now.minute)
+        base = now if m.group(1) in ("danas", "today") else now - timedelta(days=1)
+        try:
+            return int(base.replace(hour=hh, minute=mm, second=0, microsecond=0).timestamp())
+        except ValueError:
+            pass
+
+    m = re.search(r"\b(\d{1,2})\s+([a-z]{3,})(?:\s+(\d{4}))?\s+(\d{1,2}):(\d{2})", t)
+    if m:
+        mon = MESECI.get(m.group(2)[:3])
+        if mon:
+            year = int(m.group(3)) if m.group(3) else now.year
+            try:
+                dt = datetime(year, mon, int(m.group(1)), int(m.group(4)), int(m.group(5)))
+                if not m.group(3) and dt > now + timedelta(days=1):
+                    dt = dt.replace(year=year - 1)
+                return int(dt.timestamp())
+            except ValueError:
+                pass
+
+    m = re.search(
+        r"(\d+)\s*(h|min|minut\w*|sat\w*|cas\w*|dan\w*|sedmic\w*|nedel\w*|nedjel\w*|mjesec\w*|mesec\w*|godin\w*)",
+        t,
+    )
+    if m:
+        n = int(m.group(1))
+        unit = m.group(2)
+        if unit == "h" or unit.startswith(("sat", "cas")):
+            delta = timedelta(hours=n)
+        elif unit.startswith("min"):
+            delta = timedelta(minutes=n)
+        elif unit.startswith("dan"):
+            delta = timedelta(days=n)
+        elif unit.startswith(("sedmic", "nedel", "nedjel")):
+            delta = timedelta(weeks=n)
+        elif unit.startswith(("mjes", "mes")):
+            delta = timedelta(days=n * 30)
+        else:
+            delta = timedelta(days=n * 365)
+        return int((now - delta).timestamp())
+
+    return None
 
 
 def parse_kvadratura(tekst):
@@ -47,15 +137,64 @@ def parse_kvadratura(tekst):
     return None
 
 
+TIPOVI = {
+    "plac": {
+        "name": "Plac",
+        "realitica": "Land",
+        "estitor": "plac",
+        "oglasi_rs": "prodaja-placeva",
+        "pazar3": "placevi-njive-farme",
+        "freshestate": "plac",
+        "patuljak": "zemljista",
+        "oglasi_me": "zemljiste",
+    },
+    "kuca": {
+        "name": "Kuća",
+        "realitica": "Home",
+        "estitor": "kuca",
+        "oglasi_rs": "prodaja-kuca",
+        "pazar3": "kuce-i-vile",
+        "freshestate": "kuca",
+        "patuljak": "kuce",
+        "oglasi_me": "kuce",
+    },
+    "stan": {
+        "name": "Stan",
+        "realitica": "Apartment",
+        "estitor": "stan",
+        "oglasi_rs": "prodaja-stanova",
+        "pazar3": "stanovi",
+        "freshestate": "stan",
+        "patuljak": "stanovi",
+        "oglasi_me": "stanovi",
+    },
+}
+
+IZDAVANJE_RE = re.compile(
+    r"izdavanj|izdaje|iznajm|rentir|\brent\b|for\s+rent|\bnajam\b|"
+    r"na\s+dan\b|/ ?mjes|/ ?mesec|mjese[cč]n|mese[cč]n|"
+    r"€\s*mjesec|eur\s*/?\s*mjes",
+    re.IGNORECASE,
+)
+
+KUPUJEM_RE = re.compile(r"\bkupujem\b", re.IGNORECASE)
+
+
+def je_izdavanje(oglas):
+    tekst = f"{oglas.get('naslov') or ''} {oglas.get('cijena') or ''}"
+    if IZDAVANJE_RE.search(tekst):
+        return True
+    if KUPUJEM_RE.search(oglas.get("naslov") or ""):
+        return True
+    return False
+
+
 # ─── REALITICA ───────────────────────────────
 def scrape_realitica(tip="plac", stranice=2):
     results = []
-    if tip == "plac":
-        type_param = "Land"
-        tip_name = "Plac"
-    else:
-        type_param = "Home"
-        tip_name = "Kuća"
+    meta = TIPOVI.get(tip, TIPOVI["plac"])
+    type_param = meta["realitica"]
+    tip_name = meta["name"]
 
     for page in range(1, stranice + 1):
         cur_page = page - 1
@@ -65,7 +204,7 @@ def scrape_realitica(tip="plac", stranice=2):
         )
         try:
             r = requests.get(url, headers=HEADERS, timeout=12)
-            soup = BeautifulSoup(r.text, "html.parser")
+            soup = BeautifulSoup(r.text, "lxml")
 
             for o in soup.select('div[style*="padding:15px 10px"]'):
                 link = ""
@@ -109,7 +248,7 @@ def scrape_realitica(tip="plac", stranice=2):
                     "slika": slika,
                     "vrijeme": None,
                 })
-            time.sleep(0.8)
+            time.sleep(0.3)
         except Exception as e:
             print(f"[Realitica] Greška: {e}")
     return results
@@ -118,15 +257,16 @@ def scrape_realitica(tip="plac", stranice=2):
 # ─── ESTITOR ─────────────────────────────────
 def scrape_estitor(tip="plac", stranice=2):
     results = []
-    tip_url  = "plac"   if tip == "plac" else "kuca"
-    tip_name = "Plac"   if tip == "plac" else "Kuća"
+    meta = TIPOVI.get(tip, TIPOVI["plac"])
+    tip_url = meta["estitor"]
+    tip_name = meta["name"]
     base = f"https://estitor.com/me/nekretnine/namjena-prodaja/tip-{tip_url}"
 
     for page in range(1, stranice + 1):
         url = base if page == 1 else f"{base}/strana-{page}"
         try:
             r = requests.get(url, headers=HEADERS, timeout=12)
-            soup = BeautifulSoup(r.text, "html.parser")
+            soup = BeautifulSoup(r.text, "lxml")
 
             for card in soup.select("article.estate-card"):
                 o = card.select_one("div.content") or card
@@ -168,7 +308,7 @@ def scrape_estitor(tip="plac", stranice=2):
                     "slika": slika,
                     "vrijeme": vrijeme,
                 })
-            time.sleep(0.8)
+            time.sleep(0.3)
         except Exception as e:
             print(f"[Estitor] Greška: {e}")
     return results
@@ -177,19 +317,16 @@ def scrape_estitor(tip="plac", stranice=2):
 # ─── OGLASI.RS ───────────────────────────────
 def scrape_oglasi_rs(tip="plac", stranice=2):
     results = []
-    if tip == "plac":
-        url_seg  = "prodaja-placeva"
-        tip_name = "Plac"
-    else:
-        url_seg  = "prodaja-kuca"
-        tip_name = "Kuća"
+    meta = TIPOVI.get(tip, TIPOVI["plac"])
+    url_seg = meta["oglasi_rs"]
+    tip_name = meta["name"]
     base = f"https://www.oglasi.rs/nekretnine/{url_seg}/drzava/crna-gora"
 
     for page in range(1, stranice + 1):
         url = base if page == 1 else f"{base}?p={page}"
         try:
             r = requests.get(url, headers=HEADERS, timeout=12)
-            soup = BeautifulSoup(r.text, "html.parser")
+            soup = BeautifulSoup(r.text, "lxml")
 
             for o in soup.select("div.fpogl-holder.advert_list_item_normalan"):
                 link_el = o.select_one("a.fpogl-list-title")
@@ -215,6 +352,7 @@ def scrape_oglasi_rs(tip="plac", stranice=2):
 
                 vrijeme_el = o.find("time")
                 vrijeme = vrijeme_el.get_text(strip=True) if vrijeme_el else None
+                vrijeme_iso = vrijeme_el.get("datetime") if vrijeme_el else None
 
                 if naslov == "—" and not cijena:
                     continue
@@ -230,8 +368,9 @@ def scrape_oglasi_rs(tip="plac", stranice=2):
                     "link": link,
                     "slika": slika,
                     "vrijeme": vrijeme,
+                    "vrijeme_iso": vrijeme_iso,
                 })
-            time.sleep(0.8)
+            time.sleep(0.3)
         except Exception as e:
             print(f"[Oglasi.rs] Greška: {e}")
     return results
@@ -240,19 +379,16 @@ def scrape_oglasi_rs(tip="plac", stranice=2):
 # ─── PAZAR3 ──────────────────────────────────
 def scrape_pazar3(tip="plac", stranice=2):
     results = []
-    if tip == "plac":
-        url_seg  = "placevi-njive-farme"
-        tip_name = "Plac"
-    else:
-        url_seg  = "kuce-i-vile"
-        tip_name = "Kuća"
-    base = f"https://www.pazar3.me/oglasi/nekretnine/{url_seg}"
+    meta = TIPOVI.get(tip, TIPOVI["plac"])
+    url_seg = meta["pazar3"]
+    tip_name = meta["name"]
+    base = f"https://www.pazar3.me/oglasi/nekretnine/{url_seg}/prodaja-prodajem-na-prodaju"
 
     for page in range(1, stranice + 1):
         url = base if page == 1 else f"{base}?page={page}"
         try:
             r = requests.get(url, headers=HEADERS, timeout=12)
-            soup = BeautifulSoup(r.text, "html.parser")
+            soup = BeautifulSoup(r.text, "lxml")
 
             for o in soup.select('div[class*="row-listing"]'):
                 link_el = o.select_one("h2 a.Link_vis")
@@ -291,7 +427,7 @@ def scrape_pazar3(tip="plac", stranice=2):
                     "slika": slika,
                     "vrijeme": vrijeme,
                 })
-            time.sleep(0.8)
+            time.sleep(0.3)
         except Exception as e:
             print(f"[Pazar3] Greška: {e}")
     return results
@@ -300,8 +436,9 @@ def scrape_pazar3(tip="plac", stranice=2):
 # ─── FRESHESTATE ─────────────────────────────
 def scrape_freshestate(tip="plac", stranice=2):
     results = []
-    tip_param = "plac" if tip == "plac" else "kuca"
-    tip_name = "Plac" if tip == "plac" else "Kuća"
+    meta = TIPOVI.get(tip, TIPOVI["plac"])
+    tip_param = meta["freshestate"]
+    tip_name = meta["name"]
     base = "https://freshestate.me/pretraga/"
 
     for page in range(1, stranice + 1):
@@ -311,7 +448,7 @@ def scrape_freshestate(tip="plac", stranice=2):
         )
         try:
             r = requests.get(url, headers=HEADERS, timeout=12)
-            soup = BeautifulSoup(r.text, "html.parser")
+            soup = BeautifulSoup(r.text, "lxml")
 
             for card in soup.select("div.card.card-nekretnina-wide"):
                 link = card.get("data-link", "")
@@ -347,7 +484,7 @@ def scrape_freshestate(tip="plac", stranice=2):
                     "slika": slika,
                     "vrijeme": None,
                 })
-            time.sleep(0.8)
+            time.sleep(0.3)
         except Exception as e:
             print(f"[Freshestate] Greška: {e}")
     return results
@@ -356,15 +493,16 @@ def scrape_freshestate(tip="plac", stranice=2):
 # ─── PATULJAK ────────────────────────────────
 def scrape_patuljak(tip="plac", stranice=2):
     results = []
-    seg = "zemljista" if tip == "plac" else "kuce"
-    tip_name = "Plac" if tip == "plac" else "Kuća"
+    meta = TIPOVI.get(tip, TIPOVI["plac"])
+    seg = meta["patuljak"]
+    tip_name = meta["name"]
     base = f"https://patuljak.me/c/{seg}/namjena-prodaja"
 
     for page in range(stranice):
         url = base if page == 0 else f"{base}/strana-{page}"
         try:
             r = requests.get(url, headers=HEADERS, timeout=12)
-            soup = BeautifulSoup(r.text, "html.parser")
+            soup = BeautifulSoup(r.text, "lxml")
 
             for card in soup.select("div[class*='product__v--l0']"):
                 a = card.select_one("a[itemprop=url]")
@@ -403,7 +541,7 @@ def scrape_patuljak(tip="plac", stranice=2):
                     "slika": slika,
                     "vrijeme": None,
                 })
-            time.sleep(0.8)
+            time.sleep(0.3)
         except Exception as e:
             print(f"[Patuljak] Greška: {e}")
     return results
@@ -412,15 +550,16 @@ def scrape_patuljak(tip="plac", stranice=2):
 # ─── OGLASI.ME ───────────────────────────────
 def scrape_oglasi_me(tip="plac", stranice=2):
     results = []
-    seg = "zemljiste" if tip == "plac" else "kuce"
-    tip_name = "Plac" if tip == "plac" else "Kuća"
+    meta = TIPOVI.get(tip, TIPOVI["plac"])
+    seg = meta["oglasi_me"]
+    tip_name = meta["name"]
     base = f"https://oglasi.me/nekretnine/{seg}"
 
     for page in range(1, stranice + 1):
         url = base if page == 1 else f"{base}/all/{page}"
         try:
             r = requests.get(url, headers=HEADERS, timeout=12)
-            soup = BeautifulSoup(r.text, "html.parser")
+            soup = BeautifulSoup(r.text, "lxml")
 
             for card in soup.select("div.oglasi-item-tekst"):
                 tekst_el = card.select_one("div.oglasi-item-tekst-tekst")
@@ -463,7 +602,7 @@ def scrape_oglasi_me(tip="plac", stranice=2):
                     "slika": slika,
                     "vrijeme": vrijeme,
                 })
-            time.sleep(0.8)
+            time.sleep(0.3)
         except Exception as e:
             print(f"[Oglasi.me] Greška: {e}")
     return results
@@ -472,44 +611,55 @@ def scrape_oglasi_me(tip="plac", stranice=2):
 # ─── API ENDPOINTS ───────────────────────────
 @app.route("/api/scrape", methods=["GET"])
 def scrape():
+    min_cijena_param = request.args.get("min_cijena", "")
     max_cijena_param = request.args.get("max_cijena", "")
     min_kvadratura_param = request.args.get("min_kvadratura", "")
     max_kvadratura_param = request.args.get("max_kvadratura", "")
     lokacija_param   = request.args.get("lokacija", "").lower().strip()
-    tip_param        = request.args.get("tip", "sve")   # "plac", "kuca", "sve"
+    tip_param        = request.args.get("tip", "sve")
     stranice         = int(request.args.get("stranice", "2"))
 
+    min_cijena = int(min_cijena_param) if min_cijena_param.isdigit() else None
     max_cijena = int(max_cijena_param) if max_cijena_param.isdigit() else None
     min_kvadratura = int(min_kvadratura_param) if min_kvadratura_param.isdigit() else None
     max_kvadratura = int(max_kvadratura_param) if max_kvadratura_param.isdigit() else None
 
     all_results = []
+    tipovi = ["plac", "kuca", "stan"] if tip_param == "sve" else [tip_param]
+    scrapers = [
+        scrape_realitica,
+        scrape_estitor,
+        scrape_oglasi_rs,
+        scrape_pazar3,
+        scrape_freshestate,
+        scrape_patuljak,
+        scrape_oglasi_me,
+    ]
 
-    if tip_param in ("plac", "sve"):
-        all_results += scrape_realitica("plac", stranice)
-        all_results += scrape_estitor("plac", stranice)
-        all_results += scrape_oglasi_rs("plac", stranice)
-        all_results += scrape_pazar3("plac", stranice)
-        all_results += scrape_freshestate("plac", stranice)
-        all_results += scrape_patuljak("plac", stranice)
-        all_results += scrape_oglasi_me("plac", stranice)
+    jobs = [(fn, t) for t in tipovi if t in TIPOVI for fn in scrapers]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futs = {pool.submit(fn, t, stranice): (fn.__name__, t) for fn, t in jobs}
+        for fut in as_completed(futs):
+            name, t = futs[fut]
+            try:
+                all_results += fut.result()
+            except Exception as e:
+                print(f"[{name}/{t}] Greška: {e}")
 
-    if tip_param in ("kuca", "sve"):
-        all_results += scrape_realitica("kuca", stranice)
-        all_results += scrape_estitor("kuca", stranice)
-        all_results += scrape_oglasi_rs("kuca", stranice)
-        all_results += scrape_pazar3("kuca", stranice)
-        all_results += scrape_freshestate("kuca", stranice)
-        all_results += scrape_patuljak("kuca", stranice)
-        all_results += scrape_oglasi_me("kuca", stranice)
+    all_results = [o for o in all_results if not je_izdavanje(o)]
 
-    # Filter cijena
-    if max_cijena:
+    if min_cijena is not None or max_cijena is not None:
         filtered = []
         for o in all_results:
             cn = o.get("cijena_num")
-            if cn is None or cn <= max_cijena:
+            if cn is None:
                 filtered.append(o)
+                continue
+            if min_cijena is not None and cn < min_cijena:
+                continue
+            if max_cijena is not None and cn > max_cijena:
+                continue
+            filtered.append(o)
         all_results = filtered
 
     # Filter kvadratura placa
@@ -544,15 +694,122 @@ def scrape():
             seen.add(key)
             unique.append(o)
 
+    for o in unique:
+        o["vrijeme_ts"] = parse_vrijeme(o.pop("vrijeme_iso", None) or o.get("vrijeme"))
+
     return jsonify({
         "ukupno": len(unique),
         "oglasi": unique,
     })
 
 
+@app.route("/api/cars/models", methods=["GET"])
+def cars_models():
+    return jsonify({
+        "models": [{"id": v["id"], "name": v["name"]} for v in VOZILA],
+        "defaults": {
+            "min_cijena": DEFAULT_MIN_PRICE,
+            "max_cijena": DEFAULT_MAX_PRICE,
+            "min_godiste": DEFAULT_MIN_YEAR,
+            "max_km": DEFAULT_MAX_KM,
+            "export": True,
+        },
+    })
+
+
+@app.route("/api/cars", methods=["GET"])
+def cars():
+    min_cijena_param = request.args.get("min_cijena", str(DEFAULT_MIN_PRICE))
+    max_cijena_param = request.args.get("max_cijena", str(DEFAULT_MAX_PRICE))
+    min_godiste_param = request.args.get("min_godiste", str(DEFAULT_MIN_YEAR))
+    max_km_param = request.args.get("max_km", str(DEFAULT_MAX_KM))
+    stranice = int(request.args.get("stranice", "2"))
+    models_param = request.args.get("models", "")
+    sources_param = request.args.get("sources", "avto,mobile")
+    cockpit = request.args.get("cockpit", "").lower() in ("1", "true", "yes")
+    camera = request.args.get("camera", "").lower() in ("1", "true", "yes")
+    sensors = request.args.get("sensors", "").lower() in ("1", "true", "yes")
+
+    min_cijena = int(min_cijena_param) if min_cijena_param.isdigit() else DEFAULT_MIN_PRICE
+    max_cijena = int(max_cijena_param) if max_cijena_param.isdigit() else DEFAULT_MAX_PRICE
+    min_godiste = int(min_godiste_param) if min_godiste_param.isdigit() else DEFAULT_MIN_YEAR
+    max_km = int(max_km_param) if max_km_param.isdigit() else None
+    model_ids = [m.strip() for m in models_param.split(",") if m.strip()] or None
+    sources = [s.strip() for s in sources_param.split(",") if s.strip()]
+
+    oglasi, search_links = scrape_cars(
+        model_ids=model_ids,
+        stranice=stranice,
+        min_price=min_cijena,
+        max_price=max_cijena,
+        min_year=min_godiste,
+        sources=sources,
+        max_km=max_km,
+        cockpit=cockpit,
+        camera=camera,
+        sensors=sensors,
+    )
+
+    for o in oglasi:
+        o["vrijeme_ts"] = parse_vrijeme(o.pop("vrijeme_iso", None) or o.get("vrijeme"))
+
+    return jsonify({
+        "ukupno": len(oglasi),
+        "oglasi": oglasi,
+        "search_links": search_links,
+        "filteri": {
+            "min_cijena": min_cijena,
+            "max_cijena": max_cijena,
+            "min_godiste": min_godiste,
+            "max_km": max_km,
+            "cockpit": cockpit,
+            "camera": camera,
+            "sensors": sensors,
+            "export": True,
+        },
+    })
+
+
+@app.route("/api/tech", methods=["GET"])
+def tech():
+    query = (request.args.get("q") or request.args.get("query") or "").strip()
+    min_cijena_param = request.args.get("min_cijena", "0")
+    max_cijena_param = request.args.get("max_cijena", "999999")
+    top_n_param = request.args.get("top", str(TECH_TOP_N))
+
+    min_cijena = int(min_cijena_param) if min_cijena_param.isdigit() else 0
+    max_cijena = int(max_cijena_param) if max_cijena_param.isdigit() else 999999
+    top_n = int(top_n_param) if top_n_param.isdigit() else TECH_TOP_N
+    top_n = max(1, min(top_n, 20))
+
+    if not query:
+        return jsonify({"error": "Unesi šta tražiš (npr. mašinica za brijanje)."}), 400
+
+    oglasi, search_links = scrape_tech(
+        query=query,
+        min_price=min_cijena,
+        max_price=max_cijena,
+        top_n=top_n,
+    )
+    for i, o in enumerate(oglasi, start=1):
+        o["tip"] = f"Top {i}"
+
+    return jsonify({
+        "ukupno": len(oglasi),
+        "oglasi": oglasi,
+        "search_links": search_links,
+        "filteri": {
+            "q": query,
+            "min_cijena": min_cijena,
+            "max_cijena": max_cijena,
+            "top": top_n,
+        },
+    })
+
+
 @app.route("/api/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok"})
+    return jsonify({"status": "ok", "app": "swiss-tool-app"})
 
 
 if __name__ == "__main__":
